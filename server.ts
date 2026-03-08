@@ -514,11 +514,47 @@ async function pollVideoOperation(
                             const framesDir = join(process.cwd(), "public", "videos", `${videoId}-frames`);
                             mkdirSync(framesDir, { recursive: true });
                             try {
-                                // Extract 4 evenly-spaced key frames from the video
-                                execSync(
-                                    `"${ffmpegPath}" -i "${videoPath}" -vf "select='eq(pict_type\\,I)',scale=512:-1" -vsync vfr -frames:v 4 "${join(framesDir, 'frame_%02d.jpg')}" -y`,
-                                    { timeout: 15000, stdio: 'pipe' }
-                                );
+                                // Get video duration first for time-based frame extraction
+                                let videoDuration = 10; // fallback duration
+                                try {
+                                    const durationOutput = execSync(
+                                        `"${ffmpegPath}" -i "${videoPath}" -f null - 2>&1 | findstr "Duration"`,
+                                        { timeout: 10000, stdio: 'pipe', encoding: 'utf8' }
+                                    ).toString();
+                                    const durationMatch = durationOutput.match(/Duration: (\d+):(\d+):(\d+\.\d+)/);
+                                    if (durationMatch) {
+                                        const [, hours, minutes, seconds] = durationMatch;
+                                        videoDuration = parseInt(hours) * 3600 + parseInt(minutes) * 60 + parseFloat(seconds);
+                                        console.log(`[Server] Video duration: ${videoDuration}s`);
+                                    }
+                                } catch (durationErr) {
+                                    console.warn(`[Server] Failed to get video duration, using fallback: ${videoDuration}s`);
+                                }
+
+                                // Extract 4 time-based frames: first, 33%, 66%, last
+                                const timestamps = [
+                                    0,                                    // First frame
+                                    Math.max(0.1, videoDuration * 0.33), // 33% through
+                                    Math.max(0.2, videoDuration * 0.66), // 66% through  
+                                    Math.max(0.3, videoDuration - 0.1)   // Last frame (0.1s before end)
+                                ];
+
+                                // Extract each frame at specific timestamps
+                                for (let i = 0; i < timestamps.length; i++) {
+                                    const frameNum = String(i + 1).padStart(2, '0');
+                                    const timestamp = timestamps[i];
+                                    const framePath = join(framesDir, `frame_${frameNum}.jpg`);
+                                    
+                                    try {
+                                        execSync(
+                                            `"${ffmpegPath}" -i "${videoPath}" -vf "scale=512:-1" -frames:v 1 -ss ${timestamp} "${framePath}" -y`,
+                                            { timeout: 10000, stdio: 'pipe' }
+                                        );
+                                        console.log(`[Server] Extracted frame ${frameNum} at ${timestamp.toFixed(1)}s`);
+                                    } catch (frameErr) {
+                                        console.warn(`[Server] Failed to extract frame ${frameNum} at ${timestamp.toFixed(1)}s:`, (frameErr as Error).message);
+                                    }
+                                }
 
                                 // Send each frame to the Live session
                                 const frameFiles = ['frame_01.jpg', 'frame_02.jpg', 'frame_03.jpg', 'frame_04.jpg'];
