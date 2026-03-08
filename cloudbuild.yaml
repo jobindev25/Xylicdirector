@@ -1,0 +1,30 @@
+steps:
+  # Build the Docker image
+  - name: "gcr.io/cloud-builders/docker"
+    args: ["build", "-t", "gcr.io/$PROJECT_ID/xylic-director", "."]
+
+  # Push to Container Registry
+  - name: "gcr.io/cloud-builders/docker"
+    args: ["push", "gcr.io/$PROJECT_ID/xylic-director"]
+
+  # Deploy to Cloud Run
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
+    args:
+      - gcloud
+      - run
+      - deploy
+      - xylic-director
+      - --image=gcr.io/$PROJECT_ID/xylic-director
+      - --region=us-central1
+      - --platform=managed
+      - --allow-unauthenticated
+      - --set-secrets=GEMINI_API_KEY=gemini-api-key:latest
+      - --session-affinity
+      - --min-instances=0
+      - --max-instances=3
+      - --memory=1Gi
+      - --cpu=1
+      - --timeout=3600
+
+images:
+  - "gcr.io/$PROJECT_ID/xylic-director"
